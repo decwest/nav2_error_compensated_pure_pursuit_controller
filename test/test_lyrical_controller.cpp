@@ -770,3 +770,21 @@ TEST(DppController, InvalidDesignRejectedDuringConfigure)
   EXPECT_THROW(makeController("invalid_dpp", false, false, false, options),
     nav2_core::ControllerException);
 }
+
+TEST(LyricalControllerOptions, DefaultLawPreservesCommandsFrom11b3b42)
+{
+  // Recorded by calling computeFirstCommand with this same fixture at 11b3b42.
+  struct Sample {bool ecpp; bool dwpp; double linear; double angular;};
+  const std::vector<Sample> samples = {
+    {false, false, 0.5, -0.49999999999999989},
+    {false, true, 0.125, -0.12499999999999997},
+    {true, false, 0.5, -0.34444444444444433},
+    {true, true, 0.125, -0.086111111111111083}
+  };
+  for (const auto & sample : samples) {
+    auto harness = makeController("default_law", sample.ecpp, sample.dwpp);
+    const auto cmd = computeFirstCommand(harness);
+    EXPECT_EQ(cmd.twist.linear.x, sample.linear);
+    EXPECT_EQ(cmd.twist.angular.z, sample.angular);
+  }
+}

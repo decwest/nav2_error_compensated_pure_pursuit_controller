@@ -93,6 +93,8 @@ inline PathFrameError computePathFrameError(
 
 struct EcppParams
 {
+  std::string curvature_law{"ecpp"};
+  double dpp_far_factor{2.0};
   double omega_n{1.0};
   double zeta{1.0};
   double v_epsilon{0.05};
@@ -101,6 +103,43 @@ struct EcppParams
   double gate_endpoint_value{0.01};
   GateMode gate_mode{GateMode::EY_ONLY};
 };
+
+struct DppDesign
+{
+  double l1, l2, a1, a2;
+};
+
+// Wang-Mouri design pattern 3, using physical frequency and nominal speed.
+inline DppDesign dppDesign(const EcppParams & params, double lookahead, double speed)
+{
+  constexpr double eps = 1e-12;
+  const double l1 = params.dpp_far_factor * lookahead;
+  const double ratio = params.omega_n / speed;
+  const double ky = ratio * ratio;
+  const double kt = 2.0 * params.zeta * ratio;
+  const double denominator = kt - l1 * ky;
+  if (!std::isfinite(l1) || l1 <= eps || std::abs(denominator) <= eps) {
+    throw std::invalid_argument("Invalid DPP far distance or singular near distance");
+  }
+  const double l2 = (2.0 - l1 * kt) / denominator;
+  if (!std::isfinite(l2) || l2 <= eps || std::abs(l1 - l2) <= eps) {
+    throw std::invalid_argument("DPP requires positive, distinct preview distances");
+  }
+  const double a1 = (kt - ky * l2) / (l1 - l2);
+  const double a2 = ky - a1;
+  if (!std::isfinite(a1) || !std::isfinite(a2)) {
+    throw std::invalid_argument("Invalid DPP curvature coefficients");
+  }
+  return {l1, l2, a1, a2};
+}
+
+inline double previewError(const nav_msgs::msg::Path & path, double distance)
+{
+  geometry_msgs::msg::Point preview;
+  preview.x = distance;  // Path and vehicle-axis preview are both in base_link.
+  const auto p = arc_length_lookahead::projectPointToPath(path, preview);
+  return p.tangent_y * (p.position.x - distance) - p.tangent_x * p.position.y;
+}
 
 struct EcppTerms
 {

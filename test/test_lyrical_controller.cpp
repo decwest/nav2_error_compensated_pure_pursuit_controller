@@ -741,3 +741,32 @@ TEST(LyricalControllerOptions, DeceleratingCancelStopsAndResetAllowsRestart)
     }
   }
 }
+
+TEST(DppController, CommandsZeroOnPathAndUngatedNominalFeedbackOffPath)
+{
+  auto h = makeController("dpp", false, false);
+  ASSERT_TRUE(h.node->set_parameters_atomically({
+    rclcpp::Parameter("FollowPath.ecpp.curvature_law", "dpp"),
+    rclcpp::Parameter("FollowPath.lookahead_dist", 1.0),
+    rclcpp::Parameter("FollowPath.ecpp.omega_n", 1.03)}).successful);
+  auto path = makeOffsetPath(h.node->now());
+  h.controller->newPathReceived(path);
+  const auto cmd = commandAtOrigin(h, path);
+  EXPECT_NEAR(cmd.angular.z, -cmd.linear.x * 4.2436 * 0.2, 1e-12);
+  for (auto & p : path.poses) {
+    p.pose.position.y = 0.0;
+  }
+  h.controller->newPathReceived(path);
+  EXPECT_DOUBLE_EQ(commandAtOrigin(h, path).angular.z, 0.0);
+  finish(h);
+}
+
+TEST(DppController, InvalidDesignRejectedDuringConfigure)
+{
+  rclcpp::NodeOptions options;
+  options.parameter_overrides({
+    rclcpp::Parameter("FollowPath.ecpp.curvature_law", "dpp"),
+    rclcpp::Parameter("FollowPath.ecpp.dpp_far_factor", 0.0)});
+  EXPECT_THROW(makeController("invalid_dpp", false, false, false, options),
+    nav2_core::ControllerException);
+}

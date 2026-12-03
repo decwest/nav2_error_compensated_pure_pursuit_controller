@@ -396,3 +396,29 @@ int main(int argc, char ** argv)
   testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
 }
+
+TEST(Dpp, DesignMatchesSimulator)
+{
+  ecpp_math::EcppParams params;
+  params.omega_n = 1.03;
+  const auto d = ecpp_math::dppDesign(params, 1.0, 0.5);
+  // calc_dpp_parameters: physical omega=1.03, regularized omega=1.133, v_gain=0.55.
+  EXPECT_NEAR(d.l1, 2.0, 1e-6);
+  EXPECT_NEAR(d.l2, 1.428833119618978, 1e-6);
+  EXPECT_NEAR(d.a1, -3.402501603592048, 1e-6);
+  EXPECT_NEAR(d.a2, 7.646101603592047, 1e-6);
+}
+
+TEST(Dpp, VehicleAxisPreviewUsesNearestSegmentAndSignedPathNormal)
+{
+  const double heading = 0.47;
+  const double ey = 0.8;
+  const double c = std::cos(heading), s = std::sin(heading);
+  const auto line = makePath({
+    {-5 * c - ey * s, 5 * s - ey * c}, {5 * c - ey * s, -5 * s - ey * c}});
+  for (double l : {2.0, 1.428833119618978}) {
+    EXPECT_NEAR(ecpp_math::previewError(line, l), ey + l * s, 1e-12);
+  }
+  const auto corner = makePath({{0, -1}, {1, -1}, {1, 2}});
+  EXPECT_DOUBLE_EQ(ecpp_math::previewError(corner, 2.0), -1.0);
+}

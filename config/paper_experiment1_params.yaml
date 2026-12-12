@@ -1,4 +1,8 @@
 # Controller-server settings for Experiment 1. Merge into your Nav2 configuration.
+# The ECPP gains in these runs used the commanded speed plus ecpp.v_epsilon.
+# At v0 = 0.5 m/s they equal the gains of the paper for the ecpp.omega_n below.
+# ecpp.v_gain_source: nominal with the same ecpp.omega_n and ecpp.zeta keeps
+# these gains at every speed.
 # Straight path, v = 0.5 m/s, L_d = 1.0 m. Five trials per condition.
 # Near path: e_y = 0.30 m, e_theta = 0 deg; PP and all six ECPP settings.
 # Large error: e_y = 1.0 m, e_theta = -90 deg; PP and the three W1030 settings.

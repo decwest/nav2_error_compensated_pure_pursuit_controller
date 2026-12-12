@@ -1,4 +1,8 @@
 # Controller-server settings for Experiment 2. Merge into your Nav2 configuration.
+# The ECPP gains in these runs used the commanded speed plus ecpp.v_epsilon.
+# At v0 = 0.5 m/s they equal the gains of the paper for the ecpp.omega_n below.
+# ecpp.v_gain_source: nominal with the same ecpp.omega_n and ecpp.zeta keeps
+# these gains at every speed.
 # Indoor path; PP, RPP, ECPP, MPPI and DWB. Five trials per condition.
 # PP-family lookahead is 1.0 m; MPPI and DWB use a 2.0 s prediction horizon.
 # MPPI model_dt and DWB sim_period equal 1/30 s (controller frequency: 30 Hz).

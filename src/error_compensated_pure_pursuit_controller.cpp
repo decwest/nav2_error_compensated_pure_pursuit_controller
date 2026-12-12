@@ -27,6 +27,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -645,7 +646,7 @@ ErrorCompensatedPurePursuitController::computeControlStep(
   }
 
   if (use_dynamic_window_) {
-    result.bounds = window_.computeDynamicWindow(
+    result.bounds = dynamic_window_pure_pursuit::computeDynamicWindow(
       state.previous, window_v_, 0.0, window_w_, -window_w_,
       window_a_, -window_a_, window_alpha_, -window_alpha_, control_duration_);
     if (result.rotating) {
@@ -653,8 +654,9 @@ ErrorCompensatedPurePursuitController::computeControlStep(
       linear_vel = std::clamp(0.0, bounds.min_linear_vel, bounds.max_linear_vel);
       angular_vel = std::clamp(angular_vel, bounds.min_angular_vel, bounds.max_angular_vel);
     } else {
-      window_.applyRegulationToDynamicWindow(linear_vel, result.bounds);
-      std::tie(linear_vel, angular_vel) = window_.computeDynamicWindowVelocities(
+      dynamic_window_pure_pursuit::applyRegulationToDynamicWindow(linear_vel, result.bounds);
+      std::tie(linear_vel, angular_vel) =
+        dynamic_window_pure_pursuit::computeDynamicWindowVelocities(
         state.previous, window_v_, 0.0, window_w_, -window_w_,
         window_a_, -window_a_, window_alpha_, -window_alpha_,
         linear_vel, regulation_curvature, 1.0, control_duration_);

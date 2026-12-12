@@ -380,7 +380,9 @@ TEST_F(PredictionTest, EarlierSlowdownCanRecoverFutureBrakingFailure)
   c.setPlan(h.straight(4., 2.5));
   const auto speed = velocity(0., 0., -.8);
   c.seed(speed);
-  for (double y = -1.; y < 1.; y += .04) {h.obstacle(1.125, y);}
+  for (double y = -1.; y < 1.; y += .04) {
+    h.obstacle(1.125, y);
+  }
   const auto first = c.firstStep(h.pose, speed);
   const auto context = c.makePredictionContext(h.pose, speed, speed);
   const auto nominal = c.predictTracking(context, first);

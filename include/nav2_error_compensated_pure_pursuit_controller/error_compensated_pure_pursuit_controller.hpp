@@ -25,7 +25,6 @@
 #include <vector>
 
 #include "diagnostic_msgs/msg/diagnostic_array.hpp"
-#include "nav2_dynamic_window_pure_pursuit_controller/dynamic_window_pure_pursuit_controller.hpp"
 
 #include "nav2_regulated_pure_pursuit_controller/regulated_pure_pursuit_controller.hpp"
 #include "nav2_core/controller_exceptions.hpp"
@@ -34,6 +33,7 @@
 #include "rcl_interfaces/msg/set_parameters_result.hpp"
 #include "std_msgs/msg/float64_multi_array.hpp"
 
+#include "nav2_error_compensated_pure_pursuit_controller/dynamic_window_pure_pursuit_functions.hpp"
 #include "nav2_error_compensated_pure_pursuit_controller/ecpp_math.hpp"
 #include "nav2_error_compensated_pure_pursuit_controller/path_handler.hpp"
 
@@ -81,8 +81,7 @@ protected:
 
   void updateParameters(const std::vector<rclcpp::Parameter> & parameters);
 
-  using WindowBounds = nav2_dynamic_window_pure_pursuit_controller::
-    DynamicWindowPurePursuitController::DynamicWindowBounds;
+  using WindowBounds = dynamic_window_pure_pursuit::DynamicWindowBounds;
   struct ControlState
   {
     geometry_msgs::msg::Twist previous;
@@ -92,7 +91,7 @@ protected:
   struct ControlStep
   {
     geometry_msgs::msg::Twist command;
-    WindowBounds bounds;
+    WindowBounds bounds{};
     ControlState state;
     geometry_msgs::msg::PoseStamped carrot, curvature_carrot;
     ecpp_math::EcppTerms terms;
@@ -149,8 +148,7 @@ protected:
   rclcpp_lifecycle::LifecyclePublisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr
     prediction_diagnostics_pub_;
 
-  // Configuration-only window limits. The upstream Jazzy DWPP helper is reused.
-  nav2_dynamic_window_pure_pursuit_controller::DynamicWindowPurePursuitController window_;
+  // Configuration-only window limits.
   bool use_dynamic_window_{false};
   bool supervised_paths_{false};
   double window_v_{0.5}, window_w_{1.0}, window_a_{0.5}, window_alpha_{1.5};

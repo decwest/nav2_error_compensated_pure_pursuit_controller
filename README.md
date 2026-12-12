@@ -237,7 +237,7 @@ The default `ecpp.v_gain_source: nominal` uses `desired_linear_vel` without
 
 ### Jazzy EC-DWPP and supervised trials
 
-`use_dynamic_window: true` applies the existing Jazzy DWPP helper to ECPP's
+`use_dynamic_window: true` applies the built-in dynamic window to ECPP's
 compensated curvature. `dwpp.max_linear_vel`, `dwpp.max_angular_vel`,
 `dwpp.max_linear_accel`, and `dwpp.max_angular_accel` are positive configuration-only
 limits (defaults 0.5, 1.0, 0.5, 1.5). Motion is forward-only with zero lateral

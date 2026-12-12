@@ -13,7 +13,10 @@ preserves the previous command. Collision prediction remains enabled separately.
 The window limits command increments per configured controller period; physical
 acceleration and downstream safety stops require odometry validation.
 
-## Supervised path adoption
+## Supervised path adoption (for test programs)
+
+This feature lets a test program switch the path and `ecpp.omega_n` together.
+Normal navigation does not need it.
 
 With `supervised_paths: true`, prepare the pair `ecpp.pending_path_stamp_ns`
 (int64 ROS path header timestamp) and `ecpp.pending_omega_n` in one atomic

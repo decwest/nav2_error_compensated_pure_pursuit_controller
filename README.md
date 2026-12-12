@@ -97,7 +97,6 @@ These features are off by default. See
 | --- | --- | --- |
 | Dynamic window | `use_dynamic_window` | Applies the dynamic window of DWPP to the ECPP curvature command |
 | Closed-loop collision prediction | `collision_prediction_mode` | Checks collisions along the predicted closed-loop motion and brakes before contact |
-| Supervised path adoption | `supervised_paths` | Adopts a new path together with its `ecpp.omega_n` |
 
 ## Testing
 

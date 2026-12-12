@@ -200,6 +200,90 @@ geometry_msgs::msg::TwistStamped computeFirstCommand(ControllerHarness & harness
 
 }  // namespace
 
+TEST(ControllerOptions, DefaultLawPreservesCommandsFrom6e83ad9)
+{
+  // First commands recorded on Jazzy at the design speed, before adding DPP.
+  struct Sample
+  {
+    std::string gate;
+    bool window;
+    double linear, angular;
+  };
+  const std::vector<Sample> samples = {
+    {"off", false, 0.5, -0.49999999999999989},
+    {"off", true, 0.025, -0.024999999999999994},
+    {"always_on", false, 0.5, -0.34444444444444433},
+    {"always_on", true, 0.025, -0.017222222222222219},
+    {"ey_only", false, 0.5, -0.34644657746398666},
+    {"ey_only", true, 0.025, -0.017322328873199334}
+  };
+  for (const auto & sample : samples) {
+    rclcpp::NodeOptions options;
+    options.parameter_overrides({
+      rclcpp::Parameter("FollowPath.use_dynamic_window", sample.window)});
+    auto h = makeController("default_law", sample.gate, false, options);
+    EXPECT_EQ(h.controller->ecppParams().curvature_law, "ecpp");
+    const auto cmd = computeFirstCommand(h).twist;
+    EXPECT_EQ(cmd.linear.x, sample.linear);
+    EXPECT_EQ(cmd.angular.z, sample.angular);
+  }
+}
+
+TEST(DppController, CommandsZeroOnPathAndUngatedNominalFeedbackOffPath)
+{
+  auto h = makeController("dpp", "off");
+  ASSERT_TRUE(h.node->set_parameters_atomically({
+    rclcpp::Parameter("FollowPath.ecpp.curvature_law", "dpp"),
+    rclcpp::Parameter("FollowPath.lookahead_dist", 1.0),
+    rclcpp::Parameter("FollowPath.ecpp.omega_n", 1.03)}).successful);
+  h.controller->activate();
+  h.controller->setSpeedLimit(0.25, false);
+  for (const double ey : {0.2, 0.0, 1.0}) {
+    auto path = makeOffsetPath(h.node->now());
+    for (auto & pose : path.poses) {
+      pose.pose.position.y = -ey;
+    }
+    h.controller->setPlan(path);
+    geometry_msgs::msg::PoseStamped pose;
+    pose.header = path.header;
+    pose.pose.orientation.w = 1.0;
+    TestGoalChecker checker;
+    const auto cmd = h.controller->computeVelocityCommands(
+      pose, geometry_msgs::msg::Twist(), &checker).twist;
+    EXPECT_DOUBLE_EQ(cmd.linear.x, 0.25);
+    EXPECT_NEAR(cmd.angular.z, -cmd.linear.x * 4.2436 * ey, 1e-12);
+  }
+  h.controller->deactivate();
+  cleanup(h);
+}
+
+TEST(DppController, InvalidDesignRejectedDuringConfigureAndUpdates)
+{
+  rclcpp::NodeOptions options;
+  options.parameter_overrides({
+    rclcpp::Parameter("FollowPath.ecpp.curvature_law", "dpp"),
+    rclcpp::Parameter("FollowPath.ecpp.dpp_far_factor", 0.0)});
+  EXPECT_THROW(makeController("invalid_dpp", "off", false, options),
+    nav2_core::ControllerException);
+
+  auto h = makeController("dpp_updates");
+  ASSERT_TRUE(h.node->set_parameters_atomically({
+    rclcpp::Parameter("FollowPath.ecpp.curvature_law", "dpp"),
+    rclcpp::Parameter("FollowPath.lookahead_dist", 1.0)}).successful);
+  // At omega_n = 1 and v0 = 0.5, L1 = 1 makes the near distance singular.
+  for (const auto & invalid : {
+    rclcpp::Parameter("FollowPath.ecpp.curvature_law", "unknown"),
+    rclcpp::Parameter("FollowPath.ecpp.dpp_far_factor", 1.0),
+    rclcpp::Parameter("FollowPath.lookahead_dist", 0.5),
+    rclcpp::Parameter("FollowPath.desired_linear_vel", 1.0)})
+  {
+    EXPECT_FALSE(h.node->set_parameters_atomically({invalid}).successful);
+  }
+  EXPECT_EQ(h.controller->ecppParams().curvature_law, "dpp");
+  EXPECT_DOUBLE_EQ(h.controller->ecppParams().dpp_far_factor, 2.0);
+  cleanup(h);
+}
+
 TEST(ControllerOptions, ThreeGateModesSelectCurvature)
 {
   auto pp = makeController("pp", "off");
@@ -385,6 +469,8 @@ TEST(ControllerParameters, RejectedCallbackChainDoesNotMutateEcppState)
 TEST(ControllerParameters, SpeedLimitsPreserveDesignReferenceAndExplicitUpdatesChangeIt)
 {
   auto harness = makeController("speed_limit", "always_on");
+  ASSERT_TRUE(harness.node->set_parameters_atomically(
+      {rclcpp::Parameter("FollowPath.ecpp.v_gain_source", "commanded")}).successful);
   harness.controller->activate();
   const double kappa_pp = -1.0;
   const double intrinsic_gain = 2.0 / 0.36;
@@ -463,6 +549,7 @@ TEST(ControllerOptions, DebugPublishingCanBeEnabledAndDisabled)
   ASSERT_TRUE(received);
   ASSERT_EQ(message.data.size(), 9u);
   EXPECT_DOUBLE_EQ(message.data[4], 1.0);
+  EXPECT_DOUBLE_EQ(message.data[7], 0.5);
   EXPECT_GT(message.data[2], 0.0);
   ASSERT_TRUE(harness.node->set_parameters_atomically(
       {rclcpp::Parameter("FollowPath.ecpp.publish_debug", false)}).successful);
@@ -476,7 +563,8 @@ TEST(ControllerOptions, DebugPublishingCanBeEnabledAndDisabled)
 TEST(PublicConfigurations, RosParserLoadsEveryFileAndEcppController)
 {
   for (const std::string filename : {
-    "example_param.yaml", "paper_experiment1_params.yaml", "paper_experiment2_params.yaml"})
+    "example_param.yaml", "paper_experiment1_params.yaml", "paper_experiment2_params.yaml",
+    "paper_experiment3_params.yaml"})
   {
     const auto parameter_map = rclcpp::parameter_map_from_yaml_file(
       (std::string(TEST_CONFIG_DIR) + "/" + filename).c_str());
@@ -508,11 +596,17 @@ TEST(PublicConfigurations, RosParserLoadsEveryFileAndEcppController)
       auto harness = makeController("yaml_" + std::to_string(ecpp_count), "ey_only", false,
         options);
       EXPECT_DOUBLE_EQ(harness.controller->desiredSpeed(), 0.5);
+      if (filename == "paper_experiment3_params.yaml") {
+        const bool dpp = prefix == "DPP_L100_W1030_Z1000.";
+        EXPECT_EQ(harness.controller->ecppParams().curvature_law, dpp ? "dpp" : "ecpp");
+        EXPECT_EQ(harness.controller->gainSource(), dpp ? "nominal" : "commanded");
+      }
       cleanup(harness);
       ++ecpp_count;
     }
     const size_t expected_count = filename == "example_param.yaml" ? 1u :
-      (filename == "paper_experiment1_params.yaml" ? 7u : 5u);
+      (filename == "paper_experiment1_params.yaml" ? 7u :
+      (filename == "paper_experiment2_params.yaml" ? 5u : 3u));
     EXPECT_EQ(controller_count, expected_count) << filename;
     EXPECT_EQ(ecpp_count, filename == "paper_experiment2_params.yaml" ? 3u : expected_count);
   }
@@ -522,7 +616,7 @@ TEST(ControllerOptions, NestedPluginNamesUseTopicNamespacesAndKeepParameterPrefi
 {
   rclcpp::NodeOptions options;
   options.parameter_overrides({
-    {"FollowPath.primary_controller.ecpp.v_gain_source", "nominal"},
+    {"FollowPath.primary_controller.ecpp.v_gain_source", "commanded"},
     {"FollowPath.primary_controller.ecpp.publish_debug", true}});
   auto harness = makeController(
     "nested", "ey_only", false, options, "FollowPath.primary_controller");
@@ -532,7 +626,7 @@ TEST(ControllerOptions, NestedPluginNamesUseTopicNamespacesAndKeepParameterPrefi
     "/FollowPath/primary_controller/collision_arc",
     "/FollowPath/primary_controller/collision_prediction"};
   EXPECT_EQ(harness.controller->diagnosticTopics(), expected);
-  EXPECT_EQ(harness.controller->gainSource(), "nominal");
+  EXPECT_EQ(harness.controller->gainSource(), "commanded");
   EXPECT_TRUE(harness.controller->publishesDebug());
   const auto result = harness.node->set_parameters_atomically({
     {"FollowPath.primary_controller.ecpp.omega_n", 2.0}});
@@ -545,10 +639,10 @@ TEST(ControllerOptions, NominalGainsRemainFixedDuringSpeedLimitsAndOdometryChang
 {
   rclcpp::NodeOptions options;
   options.parameter_overrides({
-    rclcpp::Parameter("FollowPath.ecpp.v_gain_source", "nominal"),
     rclcpp::Parameter("FollowPath.ecpp.omega_n", 3.06)});
   auto harness = makeController("nominal", "always_on", false, options);
-  // v0=0.5, epsilon=0.05: corrected omega=3.366 and v_gain=0.55 give Ky=37.4544.
+  EXPECT_EQ(harness.controller->gainSource(), "nominal");
+  // At v0 = 0.5, Ky = (3.06 / 0.5)^2 = 37.4544.
   constexpr double expected_curvature = -1.0 - (37.4544 - 2.0 / 0.36) * 0.2;
   for (const double limit : {0.5, 0.25, 0.1}) {
     harness.controller->setSpeedLimit(limit, false);
@@ -583,12 +677,12 @@ TEST(ControllerOptions, GainSourcesSwitchAtomicallyAndDifferWhenRequestedSpeedIs
   harness.controller->setSpeedLimit(0.25, false);
   const std::string parameter = "FollowPath.ecpp.v_gain_source";
   const std::vector<std::pair<std::string, double>> sources = {
-    {"nominal", 0.55}, {"commanded", 0.30}, {"measured", 0.05}};
+    {"nominal", 0.5}, {"commanded", 0.30}, {"measured", 0.05}};
   for (const auto & [source, gain_speed] : sources) {
     ASSERT_TRUE(harness.node->set_parameters_atomically(
         {rclcpp::Parameter(parameter, source)}).successful);
     const auto command = computeCommand(harness);
-    const double ky = std::pow(1.1 / gain_speed, 2);
+    const double ky = std::pow((source == "nominal" ? 1.0 : 1.1) / gain_speed, 2);
     EXPECT_NEAR(command.twist.angular.z,
       0.25 * (-1.0 - (ky - 2.0 / 0.36) * 0.2), 1e-10);
   }

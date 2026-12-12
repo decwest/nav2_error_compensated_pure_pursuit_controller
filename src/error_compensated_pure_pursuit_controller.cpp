@@ -48,6 +48,7 @@ std::string validateEcppParameters(
   const ecpp_math::EcppParams & params,
   const double desired_linear_vel,
   const double max_angular_accel,
+  const double lookahead_dist,
   const bool use_fixed_curvature_lookahead,
   const std::string & v_gain_source)
 {
@@ -76,7 +77,18 @@ std::string validateEcppParameters(
   if (max_angular_accel < 0.0) {
     return "max_angular_accel must be non-negative";
   }
-  if (params.gate_mode != ecpp_math::GateMode::OFF && use_fixed_curvature_lookahead) {
+  if (!std::isfinite(params.dpp_far_factor) || params.dpp_far_factor <= 0.0) {
+    return "ecpp.dpp_far_factor must be finite and positive";
+  }
+  if (params.curvature_law == "dpp") {
+    try {
+      ecpp_math::dppDesign(params, lookahead_dist, desired_linear_vel);
+    } catch (const std::invalid_argument & exception) {
+      return exception.what();
+    }
+  } else if (params.curvature_law != "ecpp") {
+    return "ecpp.curvature_law must be 'ecpp' or 'dpp'";
+  } else if (params.gate_mode != ecpp_math::GateMode::OFF && use_fixed_curvature_lookahead) {
     return "ECPP requires use_fixed_curvature_lookahead=false so that compensation and "
            "pure pursuit use the same nominal lookahead";
   }
@@ -94,6 +106,7 @@ struct ControllerParameterState
   bool use_fixed_curvature_lookahead;
   double desired_linear_vel;
   double max_angular_accel;
+  double lookahead_dist;
   std::string v_gain_source;
   bool publish_debug;
 };
@@ -129,6 +142,16 @@ rcl_interfaces::msg::SetParametersResult stageParameterUpdates(
           return result;
         }
         state.publish_debug = parameter.as_bool();
+      } else if (field == "curvature_law") {
+        if (!require_type(parameter, rclcpp::ParameterType::PARAMETER_STRING)) {
+          return result;
+        }
+        state.ecpp_params.curvature_law = parameter.as_string();
+      } else if (field == "dpp_far_factor") {
+        if (!require_type(parameter, rclcpp::ParameterType::PARAMETER_DOUBLE)) {
+          return result;
+        }
+        state.ecpp_params.dpp_far_factor = parameter.as_double();
       } else if (field == "omega_n") {
         if (!require_type(parameter, rclcpp::ParameterType::PARAMETER_DOUBLE)) {
           return result;
@@ -184,6 +207,11 @@ rcl_interfaces::msg::SetParametersResult stageParameterUpdates(
         return result;
       }
       state.use_fixed_curvature_lookahead = parameter.as_bool();
+    } else if (parameter_name == plugin_prefix + "lookahead_dist") {
+      if (!require_type(parameter, rclcpp::ParameterType::PARAMETER_DOUBLE)) {
+        return result;
+      }
+      state.lookahead_dist = parameter.as_double();
     } else if (parameter_name == plugin_prefix + "desired_linear_vel") {
       if (!require_type(parameter, rclcpp::ParameterType::PARAMETER_DOUBLE)) {
         return result;
@@ -295,6 +323,10 @@ void ErrorCompensatedPurePursuitController::configure(
 
   // ECPP-specific parameters.
   declare_parameter_if_not_declared(
+    node.get(), name + ".ecpp.curvature_law", rclcpp::ParameterValue(std::string("ecpp")));
+  declare_parameter_if_not_declared(
+    node.get(), name + ".ecpp.dpp_far_factor", rclcpp::ParameterValue(2.0));
+  declare_parameter_if_not_declared(
     node.get(), name + ".ecpp.publish_debug", rclcpp::ParameterValue(false));
   declare_parameter_if_not_declared(
     node.get(), name + ".ecpp.omega_n", rclcpp::ParameterValue(1.0));
@@ -311,9 +343,11 @@ void ErrorCompensatedPurePursuitController::configure(
   declare_parameter_if_not_declared(
     node.get(), name + ".ecpp.gate_endpoint_value", rclcpp::ParameterValue(0.01));
   declare_parameter_if_not_declared(
-    node.get(), name + ".ecpp.v_gain_source", rclcpp::ParameterValue(std::string("commanded")));
+    node.get(), name + ".ecpp.v_gain_source", rclcpp::ParameterValue(std::string("nominal")));
 
   std::string gate_mode;
+  node->get_parameter(name + ".ecpp.curvature_law", ecpp_params_.curvature_law);
+  node->get_parameter(name + ".ecpp.dpp_far_factor", ecpp_params_.dpp_far_factor);
   node->get_parameter(name + ".ecpp.publish_debug", ecpp_publish_debug_);
   node->get_parameter(name + ".ecpp.omega_n", ecpp_params_.omega_n);
   node->get_parameter(name + ".ecpp.zeta", ecpp_params_.zeta);
@@ -332,7 +366,7 @@ void ErrorCompensatedPurePursuitController::configure(
 
   const std::string ecpp_validation_error = validateEcppParameters(
     ecpp_params_, params_->base_desired_linear_vel, params_->max_angular_accel,
-    params_->use_fixed_curvature_lookahead, ecpp_v_gain_source_);
+    params_->lookahead_dist, params_->use_fixed_curvature_lookahead, ecpp_v_gain_source_);
   if (!ecpp_validation_error.empty()) {
     throw nav2_core::ControllerException(ecpp_validation_error);
   }
@@ -432,6 +466,10 @@ geometry_msgs::msg::TwistStamped ErrorCompensatedPurePursuitController::computeV
     std_msgs::msg::Float64MultiArray message;
     message.data = {terms.e_y, terms.e_psi, terms.sigma, terms.sigma_y, terms.sigma_psi,
       terms.kappa_pp, terms.curvature, terms.v_gain, terms.lookahead_dist};
+    if (ecpp_params_.curvature_law == "dpp") {
+      message.data.push_back(terms.e_p1);
+      message.data.push_back(terms.e_p2);
+    }
     ecpp_debug_pub_->publish(message);
   }
   if (params_->use_collision_detection) {
@@ -559,13 +597,22 @@ ErrorCompensatedPurePursuitController::computeControlStep(
     terms.curvature = regulation_curvature;
     terms.lookahead_dist = nominal_lookahead_dist;
 
-    if (ecpp_params_.gate_mode != ecpp_math::GateMode::OFF) {
+    if (ecpp_params_.curvature_law == "dpp") {
+      if (path_projection.valid && x_vel_sign > 0.0) {
+        const auto design = ecpp_math::dppDesign(
+          ecpp_params_, params_->lookahead_dist, params_->base_desired_linear_vel);
+        terms.e_p1 = ecpp_math::previewError(transformed_plan, design.l1);
+        terms.e_p2 = ecpp_math::previewError(transformed_plan, design.l2);
+        terms.curvature = -(design.a1 * terms.e_p1 + design.a2 * terms.e_p2);
+        const auto error = ecpp_math::computePathFrameError(path_projection);
+        terms.e_y = error.e_y;
+        terms.e_psi = error.e_psi;
+        terms.v_gain = params_->base_desired_linear_vel;
+      }
+    } else if (ecpp_params_.gate_mode != ecpp_math::GateMode::OFF) {
       const auto path_error = ecpp_math::computePathFrameError(
         path_projection);
-      const double v_for_gain =
-        (ecpp_v_gain_source_ == "nominal") ? params_->base_desired_linear_vel :
-        ((ecpp_v_gain_source_ == "measured") ?
-        std::fabs(speed.linear.x) : std::fabs(linear_vel));
+      const double v_for_gain = ecpp_v_gain_source_ == "measured" ? speed.linear.x : linear_vel;
 
       ecpp_math::EcppParams active_params = ecpp_params_;
       if (!path_error.valid || x_vel_sign < 0.0) {
@@ -580,7 +627,8 @@ ErrorCompensatedPurePursuitController::computeControlStep(
 
       terms = ecpp_math::computeEcppTerms(
         regulation_curvature, path_error.e_y, path_error.e_psi,
-        nominal_lookahead_dist, v_for_gain, params_->base_desired_linear_vel, active_params);
+        nominal_lookahead_dist, v_for_gain, params_->base_desired_linear_vel, active_params,
+        ecpp_v_gain_source_ == "nominal");
       if (path_projection.valid &&
         path_projection.remaining_arc_length < nominal_lookahead_dist)
       {
@@ -627,7 +675,7 @@ ErrorCompensatedPurePursuitController::validateParameterUpdates(
   std::lock_guard<std::mutex> lock_reinit(param_handler_->getMutex());
   ControllerParameterState state{
     ecpp_params_, params_->use_fixed_curvature_lookahead, params_->base_desired_linear_vel,
-    params_->max_angular_accel, ecpp_v_gain_source_, ecpp_publish_debug_};
+    params_->max_angular_accel, params_->lookahead_dist, ecpp_v_gain_source_, ecpp_publish_debug_};
   auto result = stageParameterUpdates(
     parameters, plugin_name_, state);
   if (!result.successful) {
@@ -676,7 +724,7 @@ ErrorCompensatedPurePursuitController::validateParameterUpdates(
   }
   result.reason = validateEcppParameters(
     state.ecpp_params, state.desired_linear_vel, state.max_angular_accel,
-    state.use_fixed_curvature_lookahead, state.v_gain_source);
+    state.lookahead_dist, state.use_fixed_curvature_lookahead, state.v_gain_source);
   result.successful = result.reason.empty();
   return result;
 }
@@ -687,7 +735,7 @@ void ErrorCompensatedPurePursuitController::updateParameters(
   std::lock_guard<std::mutex> lock_reinit(param_handler_->getMutex());
   ControllerParameterState state{
     ecpp_params_, params_->use_fixed_curvature_lookahead, params_->base_desired_linear_vel,
-    params_->max_angular_accel, ecpp_v_gain_source_, ecpp_publish_debug_};
+    params_->max_angular_accel, params_->lookahead_dist, ecpp_v_gain_source_, ecpp_publish_debug_};
   const auto result = stageParameterUpdates(
     parameters, plugin_name_, state);
   if (!result.successful) {
@@ -729,6 +777,15 @@ void ErrorCompensatedPurePursuitController::setPlan(const nav_msgs::msg::Path & 
     throw nav2_core::InvalidPath("Unprepared, stale, or empty supervised path");
   }
   if (stamp == pending_stamp_ns_) {
+    if (ecpp_params_.curvature_law == "dpp") {
+      auto pending = ecpp_params_;
+      pending.omega_n = pending_omega_n_;
+      try {
+        ecpp_math::dppDesign(pending, params_->lookahead_dist, params_->base_desired_linear_vel);
+      } catch (const std::invalid_argument & exception) {
+        throw nav2_core::InvalidPath(exception.what());
+      }
+    }
     ecpp_params_.omega_n = pending_omega_n_;
   }
   ecpp_path_handler_->setPlan(path);  // replaces pruned path and resets projection/carrot search

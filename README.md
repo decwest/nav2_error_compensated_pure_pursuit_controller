@@ -51,6 +51,8 @@ ecpp.zeta: 1.0
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
+| `ecpp.curvature_law` | `ecpp` | Gated ECPP (`ecpp`) or ungated dual preview points (`dpp`) at nominal speed |
+| `ecpp.dpp_far_factor` | `2.0` | DPP far preview distance as a multiple of `lookahead_dist` |
 | `ecpp.omega_n` | `1.0` | Natural frequency: controls nominal local response speed [rad/s] |
 | `ecpp.zeta` | `1.0` | Damping ratio: controls nominal local damping |
 | `ecpp.v_epsilon` | `0.05` | Speed regularization for gain calculation [m/s] |
@@ -58,7 +60,7 @@ ecpp.zeta: 1.0
 | `ecpp.gate_error_on` | `0.10` | Relative linearization error at the ON threshold (gate value `1-p`) |
 | `ecpp.gate_error_off` | `0.50` | Relative linearization error at the OFF threshold (gate value `p`) |
 | `ecpp.gate_endpoint_value` | `0.01` | Gate endpoint value `p` (`0 < p < 0.5`) |
-| `ecpp.v_gain_source` | `commanded` | Speed used for gains: commanded speed or measured odometry (`measured`) |
+| `ecpp.v_gain_source` | `nominal` | ECPP gains use `desired_linear_vel` (`nominal`), `commanded` or `measured` speed |
 | `ecpp.publish_debug` | `false` | Publish diagnostics on `<controller_id>/ecpp_debug` |
 
 The relative linearization error is `(e_y/lookahead_dist)^2`, derived for a
@@ -230,9 +232,8 @@ upstream copyright notices are retained in the derived files.
 
 ### Jazzy nominal gains
 
-`ecpp.v_gain_source: nominal` fixes gain speed to `base_desired_linear_vel + v_epsilon`.
-Speed limits and measured odometry do not retune the gains. Port of Lyrical
-11b3b42; the Jazzy public parameter remains `desired_linear_vel`.
+The default `ecpp.v_gain_source: nominal` uses `desired_linear_vel` without
+`ecpp.v_epsilon`. Speed limits and measured odometry do not retune the gains.
 
 ### Jazzy EC-DWPP and supervised trials
 

@@ -389,10 +389,36 @@ TEST(EcppTerms, NominalSceneBGainsMatchPhysicalDesignNumerically)
     params.v_epsilon = epsilon;
     for (const double lookahead : {0.5, 1.0, 2.0}) {
       const auto terms = ecpp_math::computeEcppTerms(
-        0.0, 0.01, 0.02, lookahead, 0.5, 0.5, params);
-      EXPECT_NEAR(terms.v_gain, 0.5 + epsilon, 1e-12);
+        0.0, 0.01, 0.02, lookahead, 0.2, 0.5, params, true);
+      EXPECT_DOUBLE_EQ(terms.v_gain, 0.5);
       EXPECT_NEAR(terms.dK_y + 2.0 / (lookahead * lookahead), 37.4544, 1e-12);
       EXPECT_NEAR(terms.dK_psi + 2.0 / lookahead, 12.24, 1e-12);
     }
   }
+}
+
+TEST(Dpp, DesignMatchesSimulator)
+{
+  ecpp_math::EcppParams params;
+  params.omega_n = 1.03;
+  const auto d = ecpp_math::dppDesign(params, 1.0, 0.5);
+  // Dual preview points at omega_n = 1.03 rad/s and v0 = 0.5 m/s.
+  EXPECT_NEAR(d.l1, 2.0, 1e-12);
+  EXPECT_NEAR(d.l2, 1.428833119618978, 1e-12);
+  EXPECT_NEAR(d.a1, -3.402501603592048, 1e-12);
+  EXPECT_NEAR(d.a2, 7.646101603592047, 1e-12);
+}
+
+TEST(Dpp, VehicleAxisPreviewUsesNearestSegmentAndSignedPathNormal)
+{
+  const double heading = 0.47;
+  const double ey = 0.8;
+  const double c = std::cos(heading), s = std::sin(heading);
+  const auto line = makePath({
+    {-5 * c - ey * s, 5 * s - ey * c}, {5 * c - ey * s, -5 * s - ey * c}});
+  for (double l : {2.0, 1.428833119618978}) {
+    EXPECT_NEAR(ecpp_math::previewError(line, l), ey + l * s, 1e-12);
+  }
+  const auto corner = makePath({{0, -1}, {1, -1}, {1, 2}});
+  EXPECT_DOUBLE_EQ(ecpp_math::previewError(corner, 2.0), -1.0);
 }

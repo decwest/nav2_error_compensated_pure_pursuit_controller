@@ -100,7 +100,46 @@ struct EcppParams
   double gate_error_off{0.50};
   double gate_endpoint_value{0.01};
   GateMode gate_mode{GateMode::EY_ONLY};
+  std::string curvature_law{"ecpp"};
+  double dpp_far_factor{2.0};
 };
+
+struct DppDesign
+{
+  double l1, l2, a1, a2;
+};
+
+// Wang-Mouri design pattern 3, using physical frequency and nominal speed.
+inline DppDesign dppDesign(const EcppParams & params, double lookahead, double speed)
+{
+  constexpr double eps = 1e-12;
+  const double l1 = params.dpp_far_factor * lookahead;
+  const double ratio = params.omega_n / speed;
+  const double ky = ratio * ratio;
+  const double kt = 2.0 * params.zeta * ratio;
+  const double denominator = kt - l1 * ky;
+  if (!std::isfinite(l1) || l1 <= eps || std::abs(denominator) <= eps) {
+    throw std::invalid_argument("Invalid DPP far distance or singular near distance");
+  }
+  const double l2 = (2.0 - l1 * kt) / denominator;
+  if (!std::isfinite(l2) || l2 <= eps || std::abs(l1 - l2) <= eps) {
+    throw std::invalid_argument("DPP requires positive, distinct preview distances");
+  }
+  const double a1 = (kt - ky * l2) / (l1 - l2);
+  const double a2 = ky - a1;
+  if (!std::isfinite(a1) || !std::isfinite(a2)) {
+    throw std::invalid_argument("Invalid DPP curvature coefficients");
+  }
+  return {l1, l2, a1, a2};
+}
+
+inline double previewError(const nav_msgs::msg::Path & path, double distance)
+{
+  geometry_msgs::msg::Point preview;
+  preview.x = distance;  // Path and vehicle-axis preview are both in base_link.
+  const auto p = arc_length_lookahead::projectPointToPath(path, preview);
+  return p.tangent_y * (p.position.x - distance) - p.tangent_x * p.position.y;
+}
 
 struct EcppTerms
 {
@@ -116,21 +155,24 @@ struct EcppTerms
   double dK_psi{0.0};
   double v_gain{0.0};
   double lookahead_dist{0.0};
+  double e_p1{std::numeric_limits<double>::quiet_NaN()};
+  double e_p2{std::numeric_limits<double>::quiet_NaN()};
 };
 
-// Gated difference-gain feedback. omega_n is the design value at desired_speed;
-// its internal scaling compensates for the additive gain-speed regularization.
+// Only commanded and measured speeds need regularization and frequency rescaling.
+// Keep the original call form for callers supplying a variable speed.
 // desired_speed must be finite and positive (validated by the controller).
 inline EcppTerms computeEcppTerms(
   double kappa_pp, double e_y, double e_psi,
-  double lookahead_dist, double v_speed, double desired_speed, const EcppParams & params)
+  double lookahead_dist, double v_speed, double desired_speed, const EcppParams & params,
+  bool nominal = false)
 {
   constexpr double kEps = 1e-12;
   EcppTerms terms;
   const double l_d = std::max(lookahead_dist, kEps);
-  const double v_gain = std::fabs(v_speed) + params.v_epsilon;
+  const double v_gain = nominal ? desired_speed : std::fabs(v_speed) + params.v_epsilon;
 
-  const double configured_omega_n =
+  const double configured_omega_n = nominal ? params.omega_n :
     params.omega_n * (desired_speed + params.v_epsilon) / desired_speed;
   const double k_y = (configured_omega_n / v_gain) * (configured_omega_n / v_gain);
   const double k_psi = 2.0 * params.zeta * configured_omega_n / v_gain;

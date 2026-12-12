@@ -51,4 +51,4 @@ controller_server:
       ecpp.gate_error_on: 0.1
       ecpp.gate_error_off: 0.5
       ecpp.gate_endpoint_value: 0.01
-      ecpp.v_gain_source: commanded
+      ecpp.v_gain_source: nominal

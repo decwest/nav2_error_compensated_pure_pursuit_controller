@@ -11,18 +11,30 @@ permissions:
 jobs:
   build-and-test:
     runs-on: ubuntu-24.04
+    container: ros:jazzy-ros-base
+    defaults:
+      run:
+        shell: bash
     env:
       AMENT_CPPCHECK_ALLOW_SLOW_VERSIONS: "1"
     steps:
       - uses: actions/checkout@v4
-      - uses: ros-tooling/setup-ros@v0.7
         with:
-          required-ros-distributions: jazzy
-      - uses: ros-tooling/action-ros-ci@v0.4
-        with:
-          package-name: nav2_error_compensated_pure_pursuit_controller
-          target-ros2-distro: jazzy
-          import-token: ${{ secrets.GITHUB_TOKEN }}
+          path: src/nav2_error_compensated_pure_pursuit_controller
+      - name: Install dependencies
+        run: |
+          apt-get update
+          rosdep update --rosdistro jazzy
+          rosdep install --from-paths src --ignore-src --rosdistro jazzy -y
+      - name: Build
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          colcon build --packages-select nav2_error_compensated_pure_pursuit_controller
+      - name: Test
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          colcon test --packages-select nav2_error_compensated_pure_pursuit_controller --event-handlers console_direct+
+          colcon test-result --verbose
 
   response-identification:
     runs-on: ubuntu-24.04
